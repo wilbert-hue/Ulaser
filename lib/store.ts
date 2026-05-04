@@ -4,6 +4,8 @@ import type { ChartGroupId } from './chart-groups'
 import { DEFAULT_CHART_GROUP } from './chart-groups'
 import {
   defaultSegmentTypeForGeographies,
+  getSelectableSegmentTypes,
+  isGeoDimensionSegmentType,
   isGlobalOnlyGeographies,
 } from './segment-geography'
 
@@ -175,23 +177,26 @@ function getDefaultOpportunityFilters(data: ComparisonData | null): FilterState 
   }
 }
 
-/** When geography is exclusively Global → By Region only; leaving that mode clears By Region pivots */
+/** Geography changes: reset geo-dimension pivots; keep product segment type when still valid under Global */
 function geographyDrivenSegmentSync(
   data: ComparisonData | null,
   nextGeographies: string[],
   prevSegmentType: string,
-  geographiesWereUpdated: boolean,
+  _geographiesWereUpdated: boolean,
 ): Partial<FilterState & { advancedSegments?: any[] }> | undefined {
   if (!data || nextGeographies.length === 0) return undefined
 
+  const selectable = getSelectableSegmentTypes(data, nextGeographies)
+
   if (isGlobalOnlyGeographies(nextGeographies)) {
-    if (prevSegmentType !== 'By Region' || geographiesWereUpdated) {
-      return { segmentType: 'By Region', segments: [], advancedSegments: [] }
+    if (selectable.length === 0) return undefined
+    if (!prevSegmentType || !selectable.includes(prevSegmentType)) {
+      return { segmentType: selectable[0], segments: [], advancedSegments: [] }
     }
     return undefined
   }
 
-  if (prevSegmentType === 'By Region') {
+  if (prevSegmentType && isGeoDimensionSegmentType(prevSegmentType)) {
     return {
       segmentType: defaultSegmentTypeForGeographies(data, nextGeographies),
       segments: [],
@@ -297,25 +302,22 @@ export const useDashboardStore = create<DashboardStore>((set, get) => ({
           ? incoming.geographies || []
           : state.filters.geographies
 
-      // When switching to Volume, find a valid segment type that has volume data
+      // When switching to Volume, use a segment type that exists on volume rows (often only By Laser Type)
       if (incoming.dataType === 'volume' && state.filters.dataType !== 'volume') {
         const volumeRecords = state.data?.data.volume.geography_segment_matrix || []
         const volumeSegmentTypes = new Set(volumeRecords.map((r) => r.segment_type))
-        const allSegmentTypes = state.data ? Object.keys(state.data.dimensions.segments) : []
-
+        const selectable = getSelectableSegmentTypes(state.data, tentativeGeoAfterVolume)
         let targetSegmentType = state.filters.segmentType
-        if (
-          tentativeGeoAfterVolume.length > 0 &&
-          isGlobalOnlyGeographies(tentativeGeoAfterVolume)
-        ) {
-          if (volumeSegmentTypes.has('By Region')) targetSegmentType = 'By Region'
-          else targetSegmentType = Array.from(volumeSegmentTypes)[0] || targetSegmentType
-        } else if (!volumeSegmentTypes.has(targetSegmentType)) {
-          if (volumeSegmentTypes.size > 0) {
-            targetSegmentType = Array.from(volumeSegmentTypes)[0]
-          } else if (allSegmentTypes.length > 0) {
-            targetSegmentType = allSegmentTypes[0]
-          }
+
+        const pickCompatible = (): string => {
+          const fromSelectable = selectable.find((t) => volumeSegmentTypes.has(t))
+          if (fromSelectable) return fromSelectable
+          const firstVol = [...volumeSegmentTypes][0]
+          return firstVol || targetSegmentType || selectable[0] || ''
+        }
+
+        if (!volumeSegmentTypes.has(targetSegmentType)) {
+          targetSegmentType = pickCompatible()
         }
 
         console.log('🔧 Store: Switching to Volume - using segmentType:', targetSegmentType)
@@ -329,10 +331,12 @@ export const useDashboardStore = create<DashboardStore>((set, get) => ({
 
       const geoForSync =
         incoming.geographies !== undefined ? incoming.geographies || [] : state.filters.geographies
+      const segmentTypeForGeoSync =
+        incoming.segmentType !== undefined ? incoming.segmentType : state.filters.segmentType
       const geoSyncPatch = geographyDrivenSegmentSync(
         state.data,
         geoForSync,
-        state.filters.segmentType,
+        segmentTypeForGeoSync,
         incoming.geographies !== undefined,
       )
       if (geoSyncPatch) {
@@ -517,10 +521,12 @@ export const useDashboardStore = create<DashboardStore>((set, get) => ({
       let incoming: any = { ...newFilters }
       const geoForSync =
         incoming.geographies !== undefined ? incoming.geographies || [] : state.opportunityFilters.geographies
+      const segmentTypeForGeoSync =
+        incoming.segmentType !== undefined ? incoming.segmentType : state.opportunityFilters.segmentType
       const geoSyncPatch = geographyDrivenSegmentSync(
         state.data,
         geoForSync,
-        state.opportunityFilters.segmentType,
+        segmentTypeForGeoSync,
         incoming.geographies !== undefined,
       )
       if (geoSyncPatch) incoming = { ...incoming, ...geoSyncPatch }
