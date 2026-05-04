@@ -2,6 +2,10 @@ import { create } from 'zustand'
 import type { FilterState, ComparisonData } from './types'
 import type { ChartGroupId } from './chart-groups'
 import { DEFAULT_CHART_GROUP } from './chart-groups'
+import {
+  defaultSegmentTypeForGeographies,
+  isGlobalOnlyGeographies,
+} from './segment-geography'
 
 interface DashboardStore {
   data: ComparisonData | null
@@ -83,15 +87,19 @@ function getDefaultFilters(data: ComparisonData | null): FilterState {
   }
   }
 
-  const firstSegmentType = Object.keys(data.dimensions.segments)[0] || ''
   const startYear = data.metadata.start_year
   const baseYear = data.metadata.base_year
   const forecastYear = data.metadata.forecast_year
-  
-  // Get first geography for default view
-  const firstGeography = data.dimensions.geographies.all_geographies?.[0] || ''
-  
-  // Get first few segments from the first segment type (for default view)
+
+  const allGeoList = data.dimensions.geographies.all_geographies || []
+  const firstGeography =
+    allGeoList.find((g) => g !== 'Global') || allGeoList[0] || ''
+
+  const firstSegmentType = defaultSegmentTypeForGeographies(
+    data,
+    firstGeography ? [firstGeography] : []
+  )
+
   const segmentDimension = data.dimensions.segments[firstSegmentType]
   const firstSegments = segmentDimension?.items?.slice(0, 3) || []
   
@@ -131,12 +139,17 @@ function getDefaultOpportunityFilters(data: ComparisonData | null): FilterState 
     }
   }
 
-  const firstSegmentType = Object.keys(data.dimensions.segments)[0] || ''
   const baseYear = data.metadata.base_year
   const forecastYear = data.metadata.forecast_year
-  
-  // For opportunity matrix, default to first geography (usually India or global)
-  const firstGeography = data.dimensions.geographies.all_geographies?.[0] || ''
+
+  const allGeoList = data.dimensions.geographies.all_geographies || []
+  const firstGeography =
+    allGeoList.find((g) => g !== 'Global') || allGeoList[0] || ''
+
+  const firstSegmentType = defaultSegmentTypeForGeographies(
+    data,
+    firstGeography ? [firstGeography] : []
+  )
   
   // For opportunity matrix, don't pre-select segments - let user select them
   // This avoids issues where segments don't match the actual data structure
@@ -160,6 +173,32 @@ function getDefaultOpportunityFilters(data: ComparisonData | null): FilterState 
     aggregationLevel: null, // Automatic - determined by selected segments
     showLevel1Totals: false,
   }
+}
+
+/** When geography is exclusively Global → By Region only; leaving that mode clears By Region pivots */
+function geographyDrivenSegmentSync(
+  data: ComparisonData | null,
+  nextGeographies: string[],
+  prevSegmentType: string,
+  geographiesWereUpdated: boolean,
+): Partial<FilterState & { advancedSegments?: any[] }> | undefined {
+  if (!data || nextGeographies.length === 0) return undefined
+
+  if (isGlobalOnlyGeographies(nextGeographies)) {
+    if (prevSegmentType !== 'By Region' || geographiesWereUpdated) {
+      return { segmentType: 'By Region', segments: [], advancedSegments: [] }
+    }
+    return undefined
+  }
+
+  if (prevSegmentType === 'By Region') {
+    return {
+      segmentType: defaultSegmentTypeForGeographies(data, nextGeographies),
+      segments: [],
+      advancedSegments: [],
+    }
+  }
+  return undefined
 }
 
 export const useDashboardStore = create<DashboardStore>((set, get) => ({
@@ -251,37 +290,59 @@ export const useDashboardStore = create<DashboardStore>((set, get) => ({
   updateFilters: (newFilters) => {
     console.log('🔧 Store: updateFilters called with:', newFilters)
     set((state) => {
+      let incoming: any = { ...newFilters }
+
+      const tentativeGeoAfterVolume =
+        incoming.geographies !== undefined
+          ? incoming.geographies || []
+          : state.filters.geographies
+
       // When switching to Volume, find a valid segment type that has volume data
-      if (newFilters.dataType === 'volume' && state.filters.dataType !== 'volume') {
+      if (incoming.dataType === 'volume' && state.filters.dataType !== 'volume') {
         const volumeRecords = state.data?.data.volume.geography_segment_matrix || []
-        const volumeSegmentTypes = new Set(volumeRecords.map(r => r.segment_type))
+        const volumeSegmentTypes = new Set(volumeRecords.map((r) => r.segment_type))
         const allSegmentTypes = state.data ? Object.keys(state.data.dimensions.segments) : []
 
-        // Use current segment type if it has volume data, otherwise find the first one that does
         let targetSegmentType = state.filters.segmentType
-        if (!volumeSegmentTypes.has(targetSegmentType)) {
+        if (
+          tentativeGeoAfterVolume.length > 0 &&
+          isGlobalOnlyGeographies(tentativeGeoAfterVolume)
+        ) {
+          if (volumeSegmentTypes.has('By Region')) targetSegmentType = 'By Region'
+          else targetSegmentType = Array.from(volumeSegmentTypes)[0] || targetSegmentType
+        } else if (!volumeSegmentTypes.has(targetSegmentType)) {
           if (volumeSegmentTypes.size > 0) {
-            // Use the first segment type that has volume records
             targetSegmentType = Array.from(volumeSegmentTypes)[0]
           } else if (allSegmentTypes.length > 0) {
-            // Fallback: use the first segment type from dimensions
             targetSegmentType = allSegmentTypes[0]
           }
         }
 
         console.log('🔧 Store: Switching to Volume - using segmentType:', targetSegmentType)
-        newFilters = {
-          ...newFilters,
+        incoming = {
+          ...incoming,
           segmentType: targetSegmentType,
-          segments: [], // Clear segments when switching data type
-          advancedSegments: [], // Clear advanced segments to keep UI in sync
-        } as any
+          segments: [],
+          advancedSegments: [],
+        }
+      }
+
+      const geoForSync =
+        incoming.geographies !== undefined ? incoming.geographies || [] : state.filters.geographies
+      const geoSyncPatch = geographyDrivenSegmentSync(
+        state.data,
+        geoForSync,
+        state.filters.segmentType,
+        incoming.geographies !== undefined,
+      )
+      if (geoSyncPatch) {
+        incoming = { ...incoming, ...geoSyncPatch }
       }
 
       // If segmentType is changing, save current geographies and restore for new type
-      if (newFilters.segmentType !== undefined && newFilters.segmentType !== state.filters.segmentType) {
+      if (incoming.segmentType !== undefined && incoming.segmentType !== state.filters.segmentType) {
         const oldSegmentType = state.filters.segmentType
-        const newSegmentType = newFilters.segmentType
+        const newSegmentType = incoming.segmentType
         
         // Save current geography filters for the old segment type
         if (oldSegmentType && state.filters.geographies.length > 0) {
@@ -297,8 +358,8 @@ export const useDashboardStore = create<DashboardStore>((set, get) => ({
         let newGeographies: string[] = []
         if (shouldClearGeographies) {
           newGeographies = []
-        } else if (newFilters.geographies !== undefined) {
-          newGeographies = newFilters.geographies || []
+        } else if (incoming.geographies !== undefined) {
+          newGeographies = incoming.geographies || []
         } else {
           newGeographies = state.filters.geographies
         }
@@ -306,20 +367,19 @@ export const useDashboardStore = create<DashboardStore>((set, get) => ({
         // Preserve existing values - don't allow null/undefined to overwrite unless explicitly set
         const updatedFilters: FilterState = {
           ...state.filters,
-          // Only update aggregationLevel if it's explicitly provided (including null)
-          ...(newFilters.aggregationLevel !== undefined && { aggregationLevel: newFilters.aggregationLevel }),
-          // For other filters, merge but preserve existing values
+          ...(incoming.aggregationLevel !== undefined && { aggregationLevel: incoming.aggregationLevel }),
           geographies: newGeographies,
-          ...(newFilters.segments !== undefined && { segments: newFilters.segments || [] }),
+          ...(incoming.segments !== undefined && { segments: incoming.segments || [] }),
           segmentType: newSegmentType,
-          ...(newFilters.yearRange !== undefined && { yearRange: newFilters.yearRange || [2026, 2033] }),
-          ...(newFilters.dataType !== undefined && { dataType: newFilters.dataType || 'value' }),
-          ...(newFilters.viewMode !== undefined && { viewMode: newFilters.viewMode || 'segment-mode' }),
-          ...(newFilters.businessType !== undefined && { businessType: newFilters.businessType }),
-          // CRITICAL: Handle advancedSegments for sub-segment filtering
-          ...((newFilters as any).advancedSegments !== undefined && { advancedSegments: (newFilters as any).advancedSegments || [] }),
-          // Preserve aggregationLevel if not explicitly changed
-          aggregationLevel: newFilters.aggregationLevel !== undefined ? newFilters.aggregationLevel : state.filters.aggregationLevel
+          ...(incoming.yearRange !== undefined && { yearRange: incoming.yearRange || [2026, 2033] }),
+          ...(incoming.dataType !== undefined && { dataType: incoming.dataType || 'value' }),
+          ...(incoming.viewMode !== undefined && { viewMode: incoming.viewMode || 'segment-mode' }),
+          ...(incoming.businessType !== undefined && { businessType: incoming.businessType }),
+          ...((incoming as any).advancedSegments !== undefined && {
+            advancedSegments: (incoming as any).advancedSegments || [],
+          }),
+          aggregationLevel:
+            incoming.aggregationLevel !== undefined ? incoming.aggregationLevel : state.filters.aggregationLevel,
         }
 
         console.log('🔧 Store: Segment type changed, saved/restored geographies:', {
@@ -338,27 +398,27 @@ export const useDashboardStore = create<DashboardStore>((set, get) => ({
       
       // Normal filter update (no segment type change)
       // If geographies are being updated, also save them for current segment type
-      if (newFilters.geographies !== undefined && state.filters.segmentType) {
-        state.geographyFiltersBySegmentType[state.filters.segmentType] = [...(newFilters.geographies || [])]
+      if (incoming.geographies !== undefined && state.filters.segmentType) {
+        state.geographyFiltersBySegmentType[state.filters.segmentType] = [
+          ...(incoming.geographies || []),
+        ]
       }
-      
-      // Preserve existing values - don't allow null/undefined to overwrite unless explicitly set
+
       const updatedFilters: FilterState = {
         ...state.filters,
-        // Only update aggregationLevel if it's explicitly provided (including null)
-        ...(newFilters.aggregationLevel !== undefined && { aggregationLevel: newFilters.aggregationLevel }),
-        // For other filters, merge but preserve existing values
-        ...(newFilters.geographies !== undefined && { geographies: newFilters.geographies || [] }),
-        ...(newFilters.segments !== undefined && { segments: newFilters.segments || [] }),
-        ...(newFilters.segmentType !== undefined && { segmentType: newFilters.segmentType || '' }),
-        ...(newFilters.yearRange !== undefined && { yearRange: newFilters.yearRange || [2026, 2033] }),
-        ...(newFilters.dataType !== undefined && { dataType: newFilters.dataType || 'value' }),
-        ...(newFilters.viewMode !== undefined && { viewMode: newFilters.viewMode || 'segment-mode' }),
-        ...(newFilters.businessType !== undefined && { businessType: newFilters.businessType }),
-        // CRITICAL: Handle advancedSegments for sub-segment filtering
-        ...((newFilters as any).advancedSegments !== undefined && { advancedSegments: (newFilters as any).advancedSegments || [] }),
-        // Preserve aggregationLevel if not explicitly changed
-        aggregationLevel: newFilters.aggregationLevel !== undefined ? newFilters.aggregationLevel : state.filters.aggregationLevel
+        ...(incoming.aggregationLevel !== undefined && { aggregationLevel: incoming.aggregationLevel }),
+        ...(incoming.geographies !== undefined && { geographies: incoming.geographies || [] }),
+        ...(incoming.segments !== undefined && { segments: incoming.segments || [] }),
+        ...(incoming.segmentType !== undefined && { segmentType: incoming.segmentType || '' }),
+        ...(incoming.yearRange !== undefined && { yearRange: incoming.yearRange || [2026, 2033] }),
+        ...(incoming.dataType !== undefined && { dataType: incoming.dataType || 'value' }),
+        ...(incoming.viewMode !== undefined && { viewMode: incoming.viewMode || 'segment-mode' }),
+        ...(incoming.businessType !== undefined && { businessType: incoming.businessType }),
+        ...((incoming as any).advancedSegments !== undefined && {
+          advancedSegments: (incoming as any).advancedSegments || [],
+        }),
+        aggregationLevel:
+          incoming.aggregationLevel !== undefined ? incoming.aggregationLevel : state.filters.aggregationLevel,
       }
       console.log('🔧 Store: Updated filters:', {
         ...updatedFilters,
@@ -454,16 +514,27 @@ export const useDashboardStore = create<DashboardStore>((set, get) => ({
   
   updateOpportunityFilters: (newFilters) => {
     set((state) => {
+      let incoming: any = { ...newFilters }
+      const geoForSync =
+        incoming.geographies !== undefined ? incoming.geographies || [] : state.opportunityFilters.geographies
+      const geoSyncPatch = geographyDrivenSegmentSync(
+        state.data,
+        geoForSync,
+        state.opportunityFilters.segmentType,
+        incoming.geographies !== undefined,
+      )
+      if (geoSyncPatch) incoming = { ...incoming, ...geoSyncPatch }
+
       const updatedFilters: FilterState = {
         ...state.opportunityFilters,
-        ...(newFilters.geographies !== undefined && { geographies: newFilters.geographies || [] }),
-        ...(newFilters.segments !== undefined && { segments: newFilters.segments || [] }),
-        ...(newFilters.segmentType !== undefined && { segmentType: newFilters.segmentType || '' }),
-        ...(newFilters.yearRange !== undefined && { yearRange: newFilters.yearRange || [2021, 2033] }),
-        ...(newFilters.dataType !== undefined && { dataType: newFilters.dataType || 'value' }),
-        ...(newFilters.viewMode !== undefined && { viewMode: newFilters.viewMode || 'segment-mode' }),
-        ...(newFilters.businessType !== undefined && { businessType: newFilters.businessType }),
-        ...(newFilters.aggregationLevel !== undefined && { aggregationLevel: newFilters.aggregationLevel }),
+        ...(incoming.geographies !== undefined && { geographies: incoming.geographies || [] }),
+        ...(incoming.segments !== undefined && { segments: incoming.segments || [] }),
+        ...(incoming.segmentType !== undefined && { segmentType: incoming.segmentType || '' }),
+        ...(incoming.yearRange !== undefined && { yearRange: incoming.yearRange || [2021, 2033] }),
+        ...(incoming.dataType !== undefined && { dataType: incoming.dataType || 'value' }),
+        ...(incoming.viewMode !== undefined && { viewMode: incoming.viewMode || 'segment-mode' }),
+        ...(incoming.businessType !== undefined && { businessType: incoming.businessType }),
+        ...(incoming.aggregationLevel !== undefined && { aggregationLevel: incoming.aggregationLevel }),
       }
       return { opportunityFilters: updatedFilters }
     })

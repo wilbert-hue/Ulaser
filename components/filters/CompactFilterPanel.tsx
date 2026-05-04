@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { useDashboardStore } from '@/lib/store'
+import { getSelectableSegmentTypes } from '@/lib/segment-geography'
 import { BusinessTypeFilter } from './BusinessTypeFilter'
 import { X, Plus } from 'lucide-react'
 
@@ -14,7 +15,8 @@ interface SelectedSegmentItem {
 export function CompactFilterPanel() {
   const { data, filters, updateFilters } = useDashboardStore()
   const [selectedSegmentType, setSelectedSegmentType] = useState<string>(
-    filters.segmentType || (data?.dimensions?.segments ? Object.keys(data.dimensions.segments)[0] : 'By Technology')
+    filters.segmentType ||
+    (data?.dimensions?.segments ? getSelectableSegmentTypes(data, filters.geographies)[0] : '')
   )
   const [selectedSegments, setSelectedSegments] = useState<SelectedSegmentItem[]>([])
   const [currentSegmentSelection, setCurrentSegmentSelection] = useState<string>('')
@@ -24,10 +26,10 @@ export function CompactFilterPanel() {
     if (filters.segmentType) {
       setSelectedSegmentType(filters.segmentType)
     } else if (data?.dimensions?.segments) {
-      const firstSegmentType = Object.keys(data.dimensions.segments)[0]
-      setSelectedSegmentType(firstSegmentType)
+      const next = getSelectableSegmentTypes(data, filters.geographies)[0] || ''
+      setSelectedSegmentType(next)
     }
-  }, [filters.segmentType, data])
+  }, [filters.segmentType, filters.geographies, data])
   
   // Check if this segment type has B2B/B2C segmentation
   const segmentDimension = data?.dimensions?.segments?.[selectedSegmentType]
@@ -105,8 +107,7 @@ export function CompactFilterPanel() {
   }
   
   // Get all available segment types
-  const allSegmentTypes = Object.keys(data.dimensions.segments)
-  const segmentTypes = allSegmentTypes
+  const segmentTypes = getSelectableSegmentTypes(data, filters.geographies)
   
   // Build hierarchical options for the select
   const getHierarchicalOptions = () => {

@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "data:import-excel": "py -3 import_pivot_excel.py"
   },
   "dependencies": {
     "@radix-ui/react-select": "^2.2.6",

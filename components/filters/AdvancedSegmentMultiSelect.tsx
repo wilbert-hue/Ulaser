@@ -2,6 +2,7 @@
 
 import { useState, useMemo, useEffect, useRef } from 'react'
 import { useDashboardStore } from '@/lib/store'
+import { getSelectableSegmentTypes } from '@/lib/segment-geography'
 import { Check, ChevronDown, X } from 'lucide-react'
 
 interface SelectedSegment {
@@ -85,7 +86,10 @@ export function AdvancedSegmentMultiSelect() {
   if (!data) return null
 
   const totalSelected = selectedSegments.length
-  const segmentTypes = Object.keys(allSegmentOptions)
+  const segmentTypes = useMemo(
+    () => getSelectableSegmentTypes(data, filters.geographies),
+    [data, filters.geographies],
+  )
 
   return (
     <div className="space-y-4" ref={dropdownRef}>

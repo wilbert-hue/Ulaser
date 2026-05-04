@@ -41,6 +41,10 @@ export function GroupedBarChart({ title, height = 400 }: GroupedBarChartProps) {
     )
     const hasUserSelectedSegments = segmentsFromSameType.length > 0
 
+    /** Geography stacked bars must use prepareGroupedBarData (geo::segment keys). prepareIntelligentMultiLevelData collapses rows by geography only. */
+    const geographyStackedBars =
+      filters.viewMode === 'geography-mode' && filters.segments.length > 1
+
     // Determine effective aggregation level for BOTH filtering and chart preparation
     // When user selects a parent segment (like "Parenteral"), we want to show its children
     // (Intravenous, Intramuscular, Subcutaneous) as separate bars, NOT aggregate them
@@ -49,7 +53,6 @@ export function GroupedBarChart({ title, height = 400 }: GroupedBarChartProps) {
     // CRITICAL: When user has explicitly selected segments, ALWAYS use null
     // This prevents any Level 2 aggregation and shows individual sub-segments
     if (hasUserSelectedSegments) {
-      // User selected segments - show individual records (children of selected parents)
       effectiveAggregationLevel = null
     } else if (effectiveAggregationLevel === null) {
       // No segments selected - use Level 2 to show parent segments aggregated
@@ -59,12 +62,16 @@ export function GroupedBarChart({ title, height = 400 }: GroupedBarChartProps) {
     console.log('📊 Chart Data Debug:', {
       totalDataset: dataset.length,
       hasUserSelectedSegments,
+      geographyStackedBars,
       effectiveAggregationLevel,
       segmentsFromSameType: segmentsFromSameType.map((s: any) => s.segment),
       advancedSegments: advancedSegments.map((s: any) => ({ type: s.type, segment: s.segment })),
       filtersSegmentType: filters.segmentType,
       filtersAggregationLevel: filters.aggregationLevel,
-      willCallFunction: effectiveAggregationLevel !== null ? 'prepareGroupedBarData' : 'prepareIntelligentMultiLevelData'
+      willCallFunction:
+        effectiveAggregationLevel !== null || geographyStackedBars
+          ? 'prepareGroupedBarData'
+          : 'prepareIntelligentMultiLevelData'
     })
 
     // Create modified filters with the effective aggregation level
@@ -132,9 +139,10 @@ export function GroupedBarChart({ title, height = 400 }: GroupedBarChartProps) {
     // Prepare chart data
     // Use prepareGroupedBarData when we have an effective aggregation level (handles Level 2 aggregation)
     // This ensures parent segments are shown instead of sub-segments when no segment is selected
-    const prepared = effectiveAggregationLevel !== null
-      ? prepareGroupedBarData(filtered, modifiedFilters, byRegionRecords, geographyCountries)
-      : prepareIntelligentMultiLevelData(filtered, modifiedFilters, byRegionRecords, geographyCountries)
+    const prepared =
+      effectiveAggregationLevel !== null || geographyStackedBars
+        ? prepareGroupedBarData(filtered, modifiedFilters, byRegionRecords, geographyCountries)
+        : prepareIntelligentMultiLevelData(filtered, modifiedFilters, byRegionRecords, geographyCountries)
 
     // Extract all keys from prepared data
     const allPreparedKeys = new Set<string>()
@@ -151,7 +159,10 @@ export function GroupedBarChart({ title, height = 400 }: GroupedBarChartProps) {
       effectiveAggregationLevel,
       hasUserSelectedSegments,
       advancedSegments: filters.advancedSegments,
-      usingFunction: effectiveAggregationLevel !== null ? 'prepareGroupedBarData' : 'prepareIntelligentMultiLevelData'
+      usingFunction:
+        effectiveAggregationLevel !== null || geographyStackedBars
+          ? 'prepareGroupedBarData'
+          : 'prepareIntelligentMultiLevelData'
     })
 
     // Check if prepared data uses stacked keys (contains "::")

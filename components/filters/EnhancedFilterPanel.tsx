@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { useDashboardStore } from '@/lib/store'
+import { getSelectableSegmentTypes, isGlobalOnlyGeographies } from '@/lib/segment-geography'
 import { GeographyMultiSelect } from './GeographyMultiSelect'
 import { BusinessTypeFilter } from './BusinessTypeFilter'
 import { YearRangeSlider } from './YearRangeSlider'
@@ -18,7 +19,8 @@ interface SelectedSegmentItem {
 export function EnhancedFilterPanel() {
   const { data, filters, updateFilters } = useDashboardStore()
   const [selectedSegmentType, setSelectedSegmentType] = useState<string>(
-    filters.segmentType || (data?.dimensions?.segments ? Object.keys(data.dimensions.segments)[0] : 'By Technology')
+    filters.segmentType ||
+    (data?.dimensions?.segments ? getSelectableSegmentTypes(data, filters.geographies)[0] : '')
   )
   const [selectedSegments, setSelectedSegments] = useState<SelectedSegmentItem[]>([])
   const [currentSegmentSelection, setCurrentSegmentSelection] = useState<string>('')
@@ -54,10 +56,11 @@ export function EnhancedFilterPanel() {
     if (filters.segmentType) {
       setSelectedSegmentType(filters.segmentType)
     } else if (data?.dimensions?.segments) {
-      const firstSegmentType = Object.keys(data.dimensions.segments)[0]
-      setSelectedSegmentType(firstSegmentType)
+      const sel = getSelectableSegmentTypes(data, filters.geographies)
+      const next = sel[0]
+      setSelectedSegmentType(next)
     }
-  }, [filters.segmentType, data])
+  }, [filters.segmentType, filters.geographies, data])
 
   // When switching data type (value/volume), keep the current segment type if it exists in both datasets
   // This allows seamless switching between value and volume data for the same segment types
@@ -249,15 +252,16 @@ export function EnhancedFilterPanel() {
 
   // Get all segment types
   // For volume mode, only show segment types that have actual volume records
-  const allSegmentTypes = Object.keys(data.dimensions.segments)
-  const segmentTypes = filters.dataType === 'volume'
-    ? (() => {
-        const volumeRecords = data.data.volume.geography_segment_matrix
-        const volumeSegTypes = new Set(volumeRecords.map(r => r.segment_type))
-        const filtered = allSegmentTypes.filter(type => volumeSegTypes.has(type))
-        return filtered.length > 0 ? filtered : allSegmentTypes
-      })()
-    : allSegmentTypes
+  let segmentTypesBase = getSelectableSegmentTypes(data, filters.geographies)
+  const segmentTypes =
+    filters.dataType === 'volume'
+      ? (() => {
+          const volumeRecords = data.data.volume.geography_segment_matrix
+          const volumeSegTypes = new Set(volumeRecords.map((r) => r.segment_type))
+          const filtered = segmentTypesBase.filter((type) => volumeSegTypes.has(type))
+          return filtered.length > 0 ? filtered : segmentTypesBase
+        })()
+      : segmentTypesBase
 
   return (
     <div className="bg-white rounded-lg shadow-sm p-2.5 space-y-2">
@@ -388,7 +392,10 @@ export function EnhancedFilterPanel() {
         {/* Cascade Filter - Step 2 */}
         <div>
           <label className="block text-xs text-black mb-1">
-            Step 2: Select Segment from {selectedSegmentType}
+            {isGlobalOnlyGeographies(filters.geographies) &&
+            selectedSegmentType === 'By Region'
+              ? 'Step 2: Select geography (macro region)'
+              : `Step 2: Select Segment from ${selectedSegmentType}`}
           </label>
           {Object.keys(hierarchy).length === 0 && availableSegments.length === 0 ? (
             <div className="w-full px-3 py-2 border border-yellow-300 rounded-md mb-2 bg-yellow-50 text-yellow-800 text-sm">

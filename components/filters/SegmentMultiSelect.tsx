@@ -2,6 +2,7 @@
 
 import { useState, useMemo, useEffect, useRef } from 'react'
 import { useDashboardStore } from '@/lib/store'
+import { getSelectableSegmentTypes } from '@/lib/segment-geography'
 import { Check, ChevronDown } from 'lucide-react'
 
 export function SegmentMultiSelect() {
@@ -169,7 +170,7 @@ export function SegmentMultiSelect() {
     }
     
     return structuredSegments
-  }, [data, filters.segmentType, filters.businessType])
+  }, [data, filters.segmentType, filters.businessType, filters.geographies])
 
   const handleToggle = (segment: string) => {
     const current = filters.segments
@@ -199,8 +200,7 @@ export function SegmentMultiSelect() {
 
   const selectedCount = filters.segments.length
   // Get all available segment types
-  const allSegmentTypes = Object.keys(data.dimensions.segments)
-  const segmentTypes = allSegmentTypes
+  const segmentTypes = getSelectableSegmentTypes(data, filters.geographies)
 
   return (
     <div className="space-y-4" ref={dropdownRef}>

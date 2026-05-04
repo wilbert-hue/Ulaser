@@ -44,7 +44,22 @@ export function GeographyMultiSelect() {
     return { globalItems, regions, countries, hasHierarchy, flatOptions }
   }, [data])
 
-  // Filter items based on search
+  // Expand regions when a nested country is selected so hierarchy is visible
+  useEffect(() => {
+    if (!hasHierarchy || regions.length === 0) return
+    setExpandedRegions((prev) => {
+      const next = new Set(prev)
+      let changed = false
+      regions.forEach((region) => {
+        const underneath = countries[region] || []
+        if (underneath.some((c) => filters.geographies.includes(c)) && !next.has(region)) {
+          next.add(region)
+          changed = true
+        }
+      })
+      return changed ? next : prev
+    })
+  }, [filters.geographies, hasHierarchy, regions, countries])
   const searchResults = useMemo(() => {
     if (!searchTerm) return null
     const search = searchTerm.toLowerCase()

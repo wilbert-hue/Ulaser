@@ -2,7 +2,16 @@
 
 import { useMemo, useState } from 'react'
 import { useDashboardStore } from '@/lib/store'
-import { filterData } from '@/lib/data-processor'
+import {
+  filterData,
+  computeGeographySegmentTypeTotalsByYear,
+  getSharePercentYears,
+  meanSharePercentWithinGeographyForRecord,
+  cagrPercentBetweenYears,
+  getTimeSeriesValue,
+  TABLE_SHARE_YEAR_START_DEFAULT,
+  TABLE_SHARE_YEAR_END_DEFAULT,
+} from '@/lib/data-processor'
 import { ArrowUp, ArrowDown, Download } from 'lucide-react'
 
 interface ComparisonTableProps {
@@ -26,39 +35,38 @@ export function ComparisonTable({ title, height = 600 }: ComparisonTableProps) {
     // Filter data
     const filtered = filterData(dataset, filters)
 
-    // Get the selected year (use base year or middle of range)
-    const year = filters.yearRange[0] + Math.floor((filters.yearRange[1] - filters.yearRange[0]) / 2)
-    const startYear = filters.yearRange[0]
-    const endYear = filters.yearRange[1]
-
-    // Helper function to parse CAGR (handles string, number, or null)
-    const parseCAGR = (cagr: any): number => {
-      if (cagr === null || cagr === undefined) return 0
-      if (typeof cagr === 'number') return cagr
-      if (typeof cagr === 'string') {
-        // Extract number from string like "5.2%" or "5.2"
-        const cagrStr = cagr.replace('%', '').trim()
-        return parseFloat(cagrStr) || 0
-      }
-      return 0
-    }
+    const shareYears = getSharePercentYears(data.metadata, TABLE_SHARE_YEAR_START_DEFAULT, TABLE_SHARE_YEAR_END_DEFAULT)
+    const totalsByGeoYear = computeGeographySegmentTypeTotalsByYear(dataset, filters.segmentType)
 
     // Transform to table format
     return filtered.map(record => ({
       geography: record.geography,
       segment: record.segment,
       segmentType: record.segment_type,
-      currentValue: record.time_series[year] || 0,
-      startValue: record.time_series[startYear] || 0,
-      endValue: record.time_series[endYear] || 0,
-      growth: record.time_series[startYear] > 0 
-        ? (((record.time_series[endYear] || 0) - (record.time_series[startYear] || 0)) / record.time_series[startYear] * 100)
-        : 0,
-      cagr: parseCAGR(record.cagr),
-      marketShare: record.market_share || 0,
+      currentValue: getTimeSeriesValue(record.time_series, TABLE_SHARE_YEAR_START_DEFAULT),
+      startValue: getTimeSeriesValue(record.time_series, TABLE_SHARE_YEAR_START_DEFAULT),
+      endValue: getTimeSeriesValue(record.time_series, TABLE_SHARE_YEAR_END_DEFAULT),
+      growth: (() => {
+        const s0 = getTimeSeriesValue(record.time_series, TABLE_SHARE_YEAR_START_DEFAULT)
+        const s1 = getTimeSeriesValue(record.time_series, TABLE_SHARE_YEAR_END_DEFAULT)
+        return s0 > 0 ? ((s1 - s0) / s0) * 100 : 0
+      })(),
+      // CAGR fixed to 2026→2033 (do not derive from filters or metadata bounds — avoids wrong starts like 2028)
+      cagr: cagrPercentBetweenYears(
+        record.time_series,
+        TABLE_SHARE_YEAR_START_DEFAULT,
+        TABLE_SHARE_YEAR_END_DEFAULT,
+      ),
+      marketShare: meanSharePercentWithinGeographyForRecord(record, totalsByGeoYear, shareYears),
       sparkline: Object.entries(record.time_series)
-        .filter(([y]) => parseInt(y) >= startYear && parseInt(y) <= endYear)
-        .sort(([a], [b]) => parseInt(a) - parseInt(b))
+        .filter(([y]) => {
+          const yi = parseInt(y, 10)
+          return (
+            yi >= TABLE_SHARE_YEAR_START_DEFAULT &&
+            yi <= TABLE_SHARE_YEAR_END_DEFAULT
+          )
+        })
+        .sort(([a], [b]) => parseInt(a, 10) - parseInt(b, 10))
         .map(([, value]) => value)
     }))
   }, [data, filters])
@@ -93,7 +101,15 @@ export function ComparisonTable({ title, height = 600 }: ComparisonTableProps) {
   }
 
   const exportToCSV = () => {
-    const headers = ['Geography', 'Segment', 'Type', 'Current Value', 'Growth %', 'CAGR %', 'Market Share %']
+    const headers = [
+      'Geography',
+      'Segment',
+      'Type',
+      `Value (${TABLE_SHARE_YEAR_START_DEFAULT})`,
+      'Growth % (2026–2033)',
+      'CAGR %',
+      'Market Share %',
+    ]
     const rows = sortedData.map(row => [
       row.geography,
       row.segment,
@@ -148,7 +164,15 @@ export function ComparisonTable({ title, height = 600 }: ComparisonTableProps) {
     )
   }
 
-  const year = filters.yearRange[0] + Math.floor((filters.yearRange[1] - filters.yearRange[0]) / 2)
+  const metricYears = getSharePercentYears(
+    data.metadata,
+    TABLE_SHARE_YEAR_START_DEFAULT,
+    TABLE_SHARE_YEAR_END_DEFAULT,
+  )
+  const shareSpan =
+    metricYears.length > 0
+      ? `${metricYears[0]}–${metricYears[metricYears.length - 1]}`
+      : `${Math.max(TABLE_SHARE_YEAR_START_DEFAULT, data.metadata.start_year)}–${Math.min(TABLE_SHARE_YEAR_END_DEFAULT, data.metadata.forecast_year)}`
   const valueUnit = filters.dataType === 'value' 
     ? `${data.metadata.currency} ${data.metadata.value_unit}`
     : data.metadata.volume_unit
@@ -161,7 +185,7 @@ export function ComparisonTable({ title, height = 600 }: ComparisonTableProps) {
             {title || 'Data Comparison Table'}
           </h3>
           <p className="text-sm text-black mt-1">
-            Year: {year} | Values in {valueUnit}
+            Value year: {TABLE_SHARE_YEAR_START_DEFAULT} | Values in {valueUnit} | CAGR %: {TABLE_SHARE_YEAR_START_DEFAULT}–{TABLE_SHARE_YEAR_END_DEFAULT} (compound annual) | Share %: segment mean vs same-geography segment-type total ({shareSpan})
           </p>
         </div>
         <button
@@ -173,10 +197,10 @@ export function ComparisonTable({ title, height = 600 }: ComparisonTableProps) {
         </button>
       </div>
 
-      <div className="overflow-auto border rounded-lg" style={{ maxHeight: height }}>
-        <table className="min-w-full divide-y divide-gray-200">
-          <thead className="bg-gray-50 sticky top-0">
-            <tr>
+      <div className="overflow-auto rounded-lg" style={{ maxHeight: height }}>
+        <table className="min-w-full border-collapse [border-spacing:0]">
+          <thead className="bg-gray-50 sticky top-0 shadow-none [&_tr]:border-0 [&_th]:border-0">
+            <tr className="border-0">
               <th 
                 className="px-4 py-3 text-left text-xs font-medium text-black uppercase tracking-wider cursor-pointer hover:bg-gray-100"
                 onClick={() => handleSort('geography')}
@@ -251,9 +275,14 @@ export function ComparisonTable({ title, height = 600 }: ComparisonTableProps) {
               </th>
             </tr>
           </thead>
-          <tbody className="bg-white divide-y divide-gray-200">
+          <tbody className="bg-white [&_td]:border-0">
             {sortedData.map((row, index) => (
-              <tr key={index} className="hover:bg-gray-50">
+              <tr
+                key={index}
+                className={
+                  index > 0 ? 'border-t border-gray-100 hover:bg-gray-50' : 'hover:bg-gray-50'
+                }
+              >
                 <td className="px-4 py-3 text-sm font-medium text-black">
                   {row.geography}
                 </td>

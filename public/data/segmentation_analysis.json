@@ -1,63 +1,140 @@
 {
   "Global": {
-    "By Type": {
-      "Sub-Normothermic Perfusion (20–34°C)": {},
-      "Warm or Normothermic Perfusion (35–37°C)": {}
+    "By Laser Type": {
+      "Solid-State Lasers": {
+        "Nd:YAG": {},
+        "Yb:YAG": {},
+        "Tm:YAG": {},
+        "Er:YAG": {},
+        "Others (Ce:YAG, Ho:YAG, etc.)": {}
+      },
+      "Fiber Lasers": {
+        "Continuous Wave Fiber Lasers": {},
+        "Pulsed Fiber Lasers": {},
+        "Raman Fiber Lasers": {},
+        "SBC Fiber Arrays": {}
+      },
+      "Gas Lasers": {
+        "Chemical High-Energy Lasers": {},
+        "Excimer Lasers": {},
+        "Industrial Gas Lasers (CO\u2082 etc.)": {}
+      },
+      "Semiconductor Lasers": {},
+      "Other Laser Types": {}
     },
-    "By Organ Type": {
-      "Liver": {},
-      "Heart": {},
-      "Lung": {},
-      "Kidney": {},
-      "Others (Pancreas, Small bowel / Intestine, Composite Tissues / Limb Perfusion (emerging use cases))": {}
+    "By Beam Architecture": {
+      "Rod Geometry": {},
+      "Disk / Thin-Disk": {},
+      "Slab": {},
+      "Single-Mode": {},
+      "Multi-Mode": {},
+      "Beam Combined Arrays": {}
     },
-    "Application / Use Case": {
-      "Organ Preservation": {},
-      "Viability Assessment": {},
-      "Physiologic Transport": {},
-      "Reconditioning Marginal Organs": {},
-      "Others (Research Use / Protocol development)": {}
+    "By Power Output": {
+      "Below 1 kW": {},
+      "1 kW to 20 kW": {},
+      "21 kW to 100 kW": {},
+      "Above 100 kW": {}
+    },
+    "By Mode of Operation": {
+      "Continuous Wave (CW)": {},
+      "Pulsed": {},
+      "Ultrashort Pulse": {}
+    },
+    "By Mobility / Deployment Model": {
+      "Fixed / Stationary": {},
+      "Mobile": {}
+    },
+    "By Component": {
+      "Raw & Active Materials": {
+        "YAG Crystals (Pure, Nd, Yb, Tm, Er)": {},
+        "Specialty Laser Glasses": {},
+        "Fiber Gain Media": {},
+        "Other Laser Crystals": {}
+      },
+      "Optical Materials & Components": {
+        "Sapphire Crystals": {},
+        "Infrared Windows & Optical Substrates": {},
+        "Large-Aperture Optics": {}
+      },
+      "Pump Sources": {
+        "Laser Diodes & Diode Arrays": {},
+        "Pump Modules": {}
+      },
+      "Beam Control & Delivery Subsystems": {},
+      "Thermal Management Subsystems": {},
+      "Others (Power & Electronics Subsystems, etc.)": {}
+    },
+    "By Application": {
+      "Defense & Security": {
+        "Counter-UAS": {},
+        "Counter-RAM": {},
+        "Laser Guidance Systems": {},
+        "Defensive Countermeasures & DIRCM": {},
+        "Other Defense & Security Applications": {}
+      },
+      "Industrial Manufacturing": {
+        "Cutting": {},
+        "Welding": {},
+        "Drilling": {},
+        "Surface Treatment & Hardening": {},
+        "Laser Cladding / DED": {},
+        "Marking & Engraving": {},
+        "Microprocessing & Precision Machining": {},
+        "Quality Control & Inspection": {}
+      },
+      "Medical": {
+        "Surgical Lasers": {},
+        "Dental Surgery Lasers": {},
+        "Aesthetic Treatment Lasers": {},
+        "Diagnostic Imaging": {}
+      },
+      "Sensing & Navigation": {
+        "LiDAR & 3D Scanning": {},
+        "Doppler Vibrometry": {},
+        "Ring Laser Gyroscopes": {},
+        "Laser Altimeters": {},
+        "Other Sensing & Navigations": {}
+      },
+      "Scientific & Research": {},
+      "Others (Telecom, FSO, etc.)": {}
     },
     "By End User": {
-      "Hospitals & Clinics": {},
-      "Specialty Clinic/Centers": {},
-      "Transplant Centers": {},
-      "Others (Research Institutes/Centers, Organ Procurement Organizations, etc.)": {}
+      "Defense & Government": {
+        "Armed Forces": {},
+        "Homeland Security & Border Defense": {},
+        "Defense Labs & R&D": {},
+        "Defense Contractors & Integrators": {}
+      },
+      "Industrial Manufacturing": {
+        "Automotive & EV": {},
+        "Heavy Equipment & Metal Fabrication": {},
+        "Electronics & Semiconductor Manufacturing": {}
+      },
+      "Medical": {
+        "Hospitals & Surgical Centers": {},
+        "Specialty Clinics": {},
+        "Medical Device Manufacturers": {}
+      },
+      "Aerospace": {
+        "Commercial Aircraft": {},
+        "Space Launch & Satellite": {},
+        "Propulsion & Testing": {}
+      },
+      "Energy": {
+        "Nuclear Fusion Programs": {},
+        "Oil & Gas Inspection & Processing": {}
+      },
+      "Research Institutions": {},
+      "Others (Telecom & Photonics, etc.)": {}
     },
     "By Region": {
-      "North America": {
-        "U.S.": {},
-        "Canada": {}
-      },
-      "Europe": {
-        "U.K.": {},
-        "Germany": {},
-        "Italy": {},
-        "France": {},
-        "Spain": {},
-        "Russia": {},
-        "Rest of Europe": {}
-      },
-      "Asia Pacific": {
-        "China": {},
-        "India": {},
-        "Japan": {},
-        "South Korea": {},
-        "ASEAN": {},
-        "Australia": {},
-        "Rest of Asia Pacific": {}
-      },
-      "Latin America": {
-        "Brazil": {},
-        "Argentina": {},
-        "Mexico": {},
-        "Rest of Latin America": {}
-      },
-      "Middle East & Africa": {
-        "GCC": {},
-        "South Africa": {},
-        "Rest of Middle East & Africa": {}
-      }
+      "North America": {},
+      "Europe": {},
+      "Asia Pacific": {},
+      "Latin America": {},
+      "Middle East": {},
+      "Africa": {}
     }
   }
 }

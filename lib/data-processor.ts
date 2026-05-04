@@ -87,9 +87,213 @@ export function getGeographyProportions(
   return proportions
 }
 
+/** When dimensions.geographies.countries is missing (legacy uploads) */
+export const FALLBACK_REGION_TO_COUNTRIES: Record<string, string[]> = {
+  'North America': ['U.S.', 'Canada'],
+  Europe: ['U.K.', 'Germany', 'Italy', 'France', 'Spain', 'Russia', 'Rest of Europe'],
+  'Asia Pacific': ['China', 'India', 'Japan', 'South Korea', 'ASEAN', 'Australia', 'Rest of Asia Pacific'],
+  'Latin America': ['Brazil', 'Argentina', 'Mexico', 'Rest of Latin America'],
+  'Middle East & Africa': ['GCC', 'South Africa', 'Rest of Middle East & Africa'],
+  'Middle East': ['GCC', 'Rest of Middle East'],
+  Africa: ['South Africa', 'Rest of Africa'],
+}
+
+export function resolveRegionCountryMap(
+  geographyCountries?: Record<string, string[]>,
+): Record<string, string[]> {
+  if (geographyCountries && Object.keys(geographyCountries).length > 0) {
+    return geographyCountries
+  }
+  return FALLBACK_REGION_TO_COUNTRIES
+}
+
 /**
- * Automatically determine the appropriate aggregation level based on selected segments
- * This hides the complexity from users - they just select segments, we figure out the level
+ * Roll country-level rows into a selected macro region only when the user did not also
+ * pick that country. Otherwise presets like Emerging Markets (region + top countries) collapse
+ * to a single stacked bar.
+ */
+export function mapGeographyUnderRegionSelection(
+  geography: string,
+  selectedGeographies: string[],
+  regionToCountries: Record<string, string[]>,
+): string {
+  let mapped = geography
+  for (const [region, countries] of Object.entries(regionToCountries)) {
+    if (!selectedGeographies.includes(region)) continue
+    if (!countries.includes(mapped)) continue
+
+    const anyCountryExplicitlySelected = countries.some((c) => selectedGeographies.includes(c))
+
+    if (anyCountryExplicitlySelected) {
+      if (!selectedGeographies.includes(mapped)) {
+        mapped = region
+      }
+    } else {
+      mapped = region
+    }
+    break
+  }
+  return mapped
+}
+
+/** Default window for mean Share %: segment mean vs same-geography segment-type total (per geography, never pooled across selected geographies). */
+export const TABLE_SHARE_YEAR_START_DEFAULT = 2026
+export const TABLE_SHARE_YEAR_END_DEFAULT = 2033
+
+function meanNumeric(values: readonly number[]): number {
+  const xs = values.filter(v => Number.isFinite(v))
+  if (xs.length === 0) return 0
+  return xs.reduce((a, b) => a + b, 0) / xs.length
+}
+
+/** Years in [yearStart, yearEnd] clipped to dataset metadata bounds. */
+export function getSharePercentYears(metadata: {
+  start_year: number
+  forecast_year: number
+}, yearStart: number = TABLE_SHARE_YEAR_START_DEFAULT, yearEnd: number = TABLE_SHARE_YEAR_END_DEFAULT): number[] {
+  const lo = Math.max(metadata.start_year, yearStart)
+  const hi = Math.min(metadata.forecast_year, yearEnd)
+  if (lo > hi) return []
+  const out: number[] = []
+  for (let y = lo; y <= hi; y++) out.push(y)
+  return out
+}
+
+/**
+ * Per geography, sum market size by year within one segment_type using mutually exclusive rows only.
+ * Primary: leaf records (!is_aggregated).
+ * Fallback: summed aggregated buckets at aggregation levels 2, then 3, then 4 (first level with volume).
+ */
+export function computeGeographySegmentTypeTotalsByYear(
+  dataset: DataRecord[],
+  segmentType: string,
+): Map<string, Map<number, number>> {
+  const sums = new Map<string, Map<number, number>>()
+
+  const mergeYear = (geo: string, year: number, delta: number) => {
+    if (!sums.has(geo)) sums.set(geo, new Map())
+    const m = sums.get(geo)!
+    m.set(year, (m.get(year) || 0) + delta)
+  }
+
+  const recordGeoTypes = dataset.filter(r => r.segment_type === segmentType)
+  recordGeoTypes.forEach((r) => {
+    if (r.is_aggregated) return
+    Object.keys(r.time_series).forEach(k => {
+      const year = Number(k)
+      if (!Number.isInteger(year)) return
+      mergeYear(r.geography, year, Number(r.time_series[year]) || 0)
+    })
+  })
+
+  const geoSet = new Set(recordGeoTypes.map(r => r.geography))
+
+  geoSet.forEach((geo) => {
+    const m = sums.get(geo)
+    let nonzero = false
+    if (m && m.size > 0) {
+      for (const v of m.values()) {
+        if (v > 0) {
+          nonzero = true
+          break
+        }
+      }
+    }
+    if (nonzero) return
+
+    for (const level of [2, 3, 4]) {
+      const agg = new Map<number, number>()
+      recordGeoTypes.forEach((r) => {
+        if (!r.is_aggregated) return
+        if (r.geography !== geo) return
+        if (r.aggregation_level !== level) return
+
+        Object.keys(r.time_series).forEach(k => {
+          const year = Number(k)
+          if (!Number.isInteger(year)) return
+          const v = Number(r.time_series[year]) || 0
+          agg.set(year, (agg.get(year) || 0) + v)
+        })
+      })
+
+      let levelHasData = false
+      for (const v of agg.values()) {
+        if (v > 0) {
+          levelHasData = true
+          break
+        }
+      }
+      if (levelHasData) {
+        sums.set(geo, agg)
+        return
+      }
+    }
+  })
+
+  return sums
+}
+
+/** Read a time-series value by calendar year (object keys may be numeric or string in JSON). */
+export function getTimeSeriesValue(
+  timeSeries: Record<number, number> | Record<string, number> | undefined | null,
+  year: number,
+): number {
+  if (timeSeries == null || typeof timeSeries !== 'object') return 0
+  const a = timeSeries[year as keyof typeof timeSeries]
+  if (a !== undefined && a !== null && Number.isFinite(Number(a))) return Number(a)
+  const b = timeSeries[String(year) as keyof typeof timeSeries]
+  if (b !== undefined && b !== null && Number.isFinite(Number(b))) return Number(b)
+  return 0
+}
+
+/**
+ * Mean Share % over `shareYears`: avg(segment)/avg(same geography total for segment type).
+ * Totals use only records for that geography (never pooled across Europe + U.S.).
+ */
+export function meanSharePercentWithinGeographyForRecord(
+  record: DataRecord,
+  totalsByGeoYear: Map<string, Map<number, number>>,
+  shareYears: number[],
+): number {
+  if (shareYears.length === 0) return 0
+
+  const segNums = shareYears.map((y) => getTimeSeriesValue(record.time_series, y))
+  const geoMap = totalsByGeoYear.get(record.geography)
+
+  let denomNums: number[]
+  if (geoMap && geoMap.size > 0) {
+    denomNums = shareYears.map(y => geoMap.get(y) ?? 0)
+  } else {
+    denomNums = shareYears.map(() => 0)
+  }
+
+  const numAvg = meanNumeric(segNums)
+  const denAvg = meanNumeric(denomNums)
+  return denAvg > 0 ? (numAvg / denAvg) * 100 : 0
+}
+
+/**
+ * Compound annual growth (%), end / start over (endYear − startYear) periods.
+ * Uses only the series values at the two endpoints (fixed 2026–2033 window in the comparison table).
+ */
+export function cagrPercentBetweenYears(
+  timeSeries: Record<number, number> | Record<string, number> | undefined | null,
+  startYear: number,
+  endYear: number,
+): number {
+  if (!Number.isFinite(startYear) || !Number.isFinite(endYear) || endYear <= startYear) return 0
+
+  const v0 = getTimeSeriesValue(timeSeries, startYear)
+  const v1 = getTimeSeriesValue(timeSeries, endYear)
+
+  if (!(v0 > 0) || !(v1 > 0)) return 0
+
+  const periods = endYear - startYear
+  return (Math.pow(v1 / v0, 1 / periods) - 1) * 100
+}
+
+/**
+ * Automatically determine the appropriate aggregation level based on selected segments.
  */
 export function determineAggregationLevel(
   records: DataRecord[],
@@ -254,13 +458,7 @@ export function filterData(
     // This prevents double-counting (e.g., North America + U.S. + Canada + Global).
     if (!geoMatch) {
       // Use dynamic region-to-country mapping from data if available, with fallback
-      const regionToCountriesMap: Record<string, string[]> = geographyCountries || {
-        'North America': ['U.S.', 'Canada'],
-        'Europe': ['U.K.', 'Germany', 'Italy', 'France', 'Spain', 'Russia', 'Rest of Europe'],
-        'Asia Pacific': ['China', 'India', 'Japan', 'South Korea', 'ASEAN', 'Australia', 'Rest of Asia Pacific'],
-        'Latin America': ['Brazil', 'Argentina', 'Mexico', 'Rest of Latin America'],
-        'Middle East & Africa': ['GCC', 'South Africa', 'Rest of Middle East & Africa']
-      }
+      const regionToCountriesMap = resolveRegionCountryMap(geographyCountries)
 
       // If a region is selected and this record is a country in that region, include it
       // BUT only if the selected region does NOT already have its own data (to avoid double-counting)
@@ -967,14 +1165,7 @@ export function prepareGroupedBarData(
         
         const geoMap = new Map<string, Map<string, number>>()
 
-        // Region to countries mapping for parent geography aggregation
-        const regionToCountriesStacked: Record<string, string[]> = {
-          'North America': ['U.S.', 'Canada'],
-          'Europe': ['U.K.', 'Germany', 'Italy', 'France', 'Spain', 'Russia', 'Rest of Europe'],
-          'Asia Pacific': ['China', 'India', 'Japan', 'South Korea', 'ASEAN', 'Australia', 'Rest of Asia Pacific'],
-          'Latin America': ['Brazil', 'Argentina', 'Mexico', 'Rest of Latin America'],
-          'Middle East & Africa': ['GCC', 'South Africa', 'Rest of Middle East & Africa']
-        }
+        const regionToCountriesStacked = resolveRegionCountryMap(geographyCountries)
 
         records.forEach(record => {
           let geography = record.geography
@@ -1004,13 +1195,11 @@ export function prepareGroupedBarData(
             }
           }
 
-          // Map child geography to parent if parent is selected
-          for (const [region, countries] of Object.entries(regionToCountriesStacked)) {
-            if (countries.includes(geography) && geographies.includes(region)) {
-              geography = region
-              break
-            }
-          }
+          geography = mapGeographyUnderRegionSelection(
+            geography,
+            geographies,
+            regionToCountriesStacked,
+          )
 
           // Prevent double-counting: if this geography+segment has an aggregated record, skip leaf records
           if (aggregationLevel === null && geoSegmentAggregatedMap.has(geography)) {
@@ -1028,7 +1217,7 @@ export function prepareGroupedBarData(
           const currentValue = segmentMap.get(segment) || 0
           const recordValue = record.time_series[year] || 0
           segmentMap.set(segment, currentValue + recordValue)
-          })
+        })
 
         // Create stacked data keys: geography_segment
         geoMap.forEach((segmentMap, geography) => {
@@ -1037,8 +1226,8 @@ export function prepareGroupedBarData(
             dataPoint[key] = value
           })
         })
-          }
-        } else {
+      }
+    } else {
       // Original non-stacked logic
       const aggregatedData: Record<string, number> = {}
       
@@ -1068,21 +1257,10 @@ export function prepareGroupedBarData(
             return // Skip this leaf record, use the aggregated one instead
           }
         } else if (viewMode === 'geography-mode') {
-          // In geography mode, aggregate child geographies under their parent
-          // if the parent is selected (e.g., U.S. + Canada data shown as "North America")
-          const regionToCountries: Record<string, string[]> = {
-            'North America': ['U.S.', 'Canada'],
-            'Europe': ['U.K.', 'Germany', 'Italy', 'France', 'Spain', 'Russia', 'Rest of Europe'],
-            'Asia Pacific': ['China', 'India', 'Japan', 'South Korea', 'ASEAN', 'Australia', 'Rest of Asia Pacific'],
-            'Latin America': ['Brazil', 'Argentina', 'Mexico', 'Rest of Latin America'],
-            'Middle East & Africa': ['GCC', 'South Africa', 'Rest of Middle East & Africa']
-          }
+          const regionToCountriesNonStacked = resolveRegionCountryMap(geographyCountries)
 
-          // Check if this record's geography should be aggregated under a parent
           let mappedGeo = record.geography
 
-          // If this is Global data and non-Global geographies are selected,
-          // map Global to each selected geography proportionally based on "By Region" data
           if (record.geography === 'Global' && !geographies.includes('Global')) {
             const selectedNonGlobal = geographies.filter(g => g !== 'Global')
             if (selectedNonGlobal.length > 0) {
@@ -1098,16 +1276,15 @@ export function prepareGroupedBarData(
                 }
                 aggregatedData[geo] += globalValue * share
               })
-              return // Skip the normal aggregation below since we handled it
+              return
             }
           }
 
-          for (const [region, countries] of Object.entries(regionToCountries)) {
-            if (countries.includes(record.geography) && geographies.includes(region)) {
-              mappedGeo = region
-              break
-            }
-          }
+          mappedGeo = mapGeographyUnderRegionSelection(
+            mappedGeo,
+            geographies,
+            regionToCountriesNonStacked,
+          )
           key = mappedGeo
         } else if (viewMode === 'matrix') {
           key = `${record.geography}::${record.segment}`
@@ -1271,20 +1448,8 @@ export function prepareLineChartData(
           key = record.segment
         }
       } else if (viewMode === 'geography-mode') {
-        // Lines represent geographies (aggregate across segments)
-        // Map child geographies to their parent if parent is selected
-        const regionToCountriesLine: Record<string, string[]> = {
-          'North America': ['U.S.', 'Canada'],
-          'Europe': ['U.K.', 'Germany', 'Italy', 'France', 'Spain', 'Russia', 'Rest of Europe'],
-          'Asia Pacific': ['China', 'India', 'Japan', 'South Korea', 'ASEAN', 'Australia', 'Rest of Asia Pacific'],
-          'Latin America': ['Brazil', 'Argentina', 'Mexico', 'Rest of Latin America'],
-          'Middle East & Africa': ['GCC', 'South Africa', 'Rest of Middle East & Africa']
-        }
-
         let mappedGeo = record.geography
 
-        // If this is Global data and non-Global geographies are selected,
-        // map Global proportionally based on "By Region" market shares
         if (record.geography === 'Global' && !filters.geographies.includes('Global')) {
           const selectedNonGlobal = filters.geographies.filter(g => g !== 'Global')
           if (selectedNonGlobal.length > 0) {
@@ -1298,16 +1463,17 @@ export function prepareLineChartData(
               const currentVal = aggregated.get(geo) || 0
               aggregated.set(geo, currentVal + globalValue * share)
             })
-            return // Skip the normal aggregation below since we handled it
+            return
           }
         }
 
-        for (const [region, countries] of Object.entries(regionToCountriesLine)) {
-          if (countries.includes(record.geography) && filters.geographies.includes(region)) {
-            mappedGeo = region
-            break
-          }
-        }
+        const regionToCountriesLine = resolveRegionCountryMap(geographyCountries)
+
+        mappedGeo = mapGeographyUnderRegionSelection(
+          mappedGeo,
+          filters.geographies,
+          regionToCountriesLine,
+        )
         key = mappedGeo
       } else if (viewMode === 'matrix') {
         // Lines represent geography-segment combinations
@@ -1808,14 +1974,7 @@ export function prepareIntelligentMultiLevelData(
     }))
   })
 
-  // Region to countries mapping for geography-mode
-  const regionToCountries: Record<string, string[]> = {
-    'North America': ['U.S.', 'Canada'],
-    'Europe': ['U.K.', 'Germany', 'Italy', 'France', 'Spain', 'Russia', 'Rest of Europe'],
-    'Asia Pacific': ['China', 'India', 'Japan', 'South Korea', 'ASEAN', 'Australia', 'Rest of Asia Pacific'],
-    'Latin America': ['Brazil', 'Argentina', 'Mexico', 'Rest of Latin America'],
-    'Middle East & Africa': ['GCC', 'South Africa', 'Rest of Middle East & Africa']
-  }
+  const regionToCountries = resolveRegionCountryMap(geographyCountries)
 
   // Check if we need Global-to-geography mapping (for any non-Global geography selection)
   const hasNonGlobalSelection = geographies.some(g => g !== 'Global')
@@ -1911,12 +2070,11 @@ export function prepareIntelligentMultiLevelData(
       } else {
         // Map child geographies to parent if parent is selected
         let mappedGeo = record.geography
-        for (const [region, countries] of Object.entries(regionToCountries)) {
-          if (countries.includes(record.geography) && geographies.includes(region)) {
-            mappedGeo = region
-            break
-          }
-        }
+        mappedGeo = mapGeographyUnderRegionSelection(
+          mappedGeo,
+          geographies,
+          regionToCountries,
+        )
         key = mappedGeo
       }
     } else {

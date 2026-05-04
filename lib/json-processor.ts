@@ -20,6 +20,41 @@ interface YearData {
 }
 
 /**
+ * When segmentation has a flat Global "By Region" (macro regions only), country names still live under
+ * each region's `By Country` node in value/volume JSON — use that to build the picker hierarchy.
+ */
+function enrichRegionCountriesFromByCountryBranches(
+  regionToCountries: Record<string, string[]>,
+  regionGeographies: string[],
+  allCountries: string[],
+  geographies: string[],
+  sources: ReadonlyArray<RawJsonData | null>,
+): void {
+  for (const source of sources) {
+    if (!source || typeof source !== 'object') continue
+    for (const region of regionGeographies) {
+      if (regionToCountries[region]?.length) continue
+      const byCountry = source[region]?.['By Country']
+      if (!byCountry || typeof byCountry !== 'object') continue
+      const discovered: string[] = []
+      for (const key of Object.keys(byCountry)) {
+        if (/^\d{4}$/.test(key) || ['CAGR', '_aggregated', '_level'].includes(key)) continue
+        const cell = byCountry[key]
+        if (cell !== null && typeof cell === 'object' && !Array.isArray(cell)) {
+          discovered.push(key)
+        }
+      }
+      if (discovered.length === 0) continue
+      regionToCountries[region] = discovered
+      discovered.forEach((country) => {
+        if (!allCountries.includes(country)) allCountries.push(country)
+        if (!geographies.includes(country)) geographies.push(country)
+      })
+    }
+  }
+}
+
+/**
  * Generator function for async path extraction (memory efficient)
  * This version only yields paths that have year data (for value/volume files)
  */
@@ -695,6 +730,32 @@ async function processSegmentTypeAsync(
           }
         }
 
+        // Global "By Region": top-level macro regions only (years on the node, no country subtree)
+        if (isRegionSegmentType && geography === 'Global') {
+          const regionData = sourceData[geography]?.[segmentType]
+          if (regionData && typeof regionData === 'object') {
+            for (const regionName of Object.keys(regionData)) {
+              if (/^\d{4}$/.test(regionName) || ['CAGR', '_aggregated', '_level'].includes(regionName)) {
+                continue
+              }
+              const node = regionData[regionName]
+              if (!node || typeof node !== 'object') continue
+              const nonYearKeys = Object.keys(node).filter(
+                (k) => !/^\d{4}$/.test(k) && !['CAGR', '_aggregated', '_level'].includes(k),
+              )
+              const hasNestedStructure = nonYearKeys.some((k) => {
+                const inner = (node as Record<string, unknown>)[k]
+                return inner !== null && typeof inner === 'object' && !Array.isArray(inner)
+              })
+              if (!hasNestedStructure) {
+                if (!segmentItems.includes(regionName)) segmentItems.push(regionName)
+                if (!hierarchy[regionName]) hierarchy[regionName] = []
+              }
+            }
+          }
+          continue
+        }
+
         // For "By Region" segment type, build hierarchy using geography as parent
         if (isRegionSegmentType && geography !== 'Global') {
           // Add geography as a parent segment item
@@ -1306,6 +1367,14 @@ export async function processJsonDataAsync(
       }
     }
 
+    enrichRegionCountriesFromByCountryBranches(
+      regionToCountries,
+      regionGeographies,
+      allCountries,
+      geographies,
+      [valueData, volumeData],
+    )
+
     // Add regions and countries to geographies list
     if (regionGeographies.length > 0) {
       console.log(`Found ${regionGeographies.length} regions from "By Region":`, regionGeographies)
@@ -1395,27 +1464,26 @@ export async function processJsonDataAsync(
       await new Promise(resolve => setImmediate(resolve))
     }
 
-    // Process "By Region" data separately for geography-based records
-    // These records are NOT added to segment types but provide data for region/country geographies
+    // Process "By Region" data separately — still expose segment dimensions so Global + By Region filters work
     const geoSegmentTypes = ['By Region', 'By State', 'By Country']
     for (const geoSegType of geoSegmentTypes) {
-      // Check if this geo segment type exists in the structure data
       const hasGeoSegType = Object.values(structureData).some(
-        (geo: any) => geo && typeof geo === 'object' && geo[geoSegType]
+        (geo: any) => geo && typeof geo === 'object' && geo[geoSegType],
       )
       if (hasGeoSegType) {
-        console.log(`Processing geography segment type: ${geoSegType} (for geography records only)`)
-        const { records: geoRecords } = await processSegmentTypeAsync(
+        console.log(`Processing geography segment type: ${geoSegType} (records + dimension for filters)`)
+        const { segmentDimension, records: geoRecords } = await processSegmentTypeAsync(
           structureData,
           valueData,
           volumeData,
           geoSegType,
           geographies,
           allYears,
-          segmentTypeIndex
+          segmentTypeIndex,
         )
+        segments[geoSegType] = segmentDimension
         valueRecords.push(...geoRecords)
-        await new Promise(resolve => setImmediate(resolve))
+        await new Promise((resolve) => setImmediate(resolve))
       }
     }
     
@@ -1472,7 +1540,7 @@ export async function processJsonDataAsync(
     
     // Build metadata
     const metadata: Metadata = {
-      market_name: 'Normothermic Machine Perfusion Market',
+      market_name: 'Industrial Laser & Photonics Components Market',
       market_type: 'Market Analysis',
       industry: 'Healthcare & Pharmaceuticals',
       years: allYears,

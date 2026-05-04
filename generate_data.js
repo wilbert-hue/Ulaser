@@ -1,106 +1,201 @@
 const fs = require('fs');
 const path = require('path');
 
-// Years: 2021-2033
 const years = [2021, 2022, 2023, 2024, 2025, 2026, 2027, 2028, 2029, 2030, 2031, 2032, 2033];
 
-// Geographies with their region grouping
 const regions = {
-  "North America": ["U.S.", "Canada"],
-  "Europe": ["U.K.", "Germany", "Italy", "France", "Spain", "Russia", "Rest of Europe"],
-  "Asia Pacific": ["China", "India", "Japan", "South Korea", "ASEAN", "Australia", "Rest of Asia Pacific"],
-  "Latin America": ["Brazil", "Argentina", "Mexico", "Rest of Latin America"],
-  "Middle East & Africa": ["GCC", "South Africa", "Rest of Middle East & Africa"]
+  'North America': ['U.S.', 'Canada'],
+  Europe: ['U.K.', 'Germany', 'Italy', 'France', 'Spain', 'Russia', 'Rest of Europe'],
+  'Asia Pacific': ['China', 'India', 'Japan', 'South Korea', 'ASEAN', 'Australia', 'Rest of Asia Pacific'],
+  'Latin America': ['Brazil', 'Argentina', 'Mexico', 'Rest of Latin America'],
+  'Middle East': ['GCC', 'Rest of Middle East'],
+  Africa: ['South Africa', 'Rest of Africa'],
 };
 
-// New segment definitions with market share splits (proportions within each segment type)
-const segmentTypes = {
-  "By Type": {
-    "Sub-Normothermic Perfusion (20–34°C)": 0.55,
-    "Warm or Normothermic Perfusion (35–37°C)": 0.45
+/** Top-level regions for Global "By Region" segment — flat leaves only */
+const REGION_ROLLUPS = ['North America', 'Europe', 'Asia Pacific', 'Latin America', 'Middle East', 'Africa'];
+
+/** Share templates: numbers at leaves are proportional weights (any scale). Objects branch. */
+const segmentTemplates = {
+  'By Laser Type': {
+    'Solid-State Lasers': {
+      'Nd:YAG': 22,
+      'Yb:YAG': 24,
+      'Tm:YAG': 14,
+      'Er:YAG': 14,
+      'Others (Ce:YAG, Ho:YAG, etc.)': 26,
+    },
+    'Fiber Lasers': {
+      'Continuous Wave Fiber Lasers': 32,
+      'Pulsed Fiber Lasers': 28,
+      'Raman Fiber Lasers': 18,
+      'SBC Fiber Arrays': 22,
+    },
+    'Gas Lasers': {
+      'Chemical High-Energy Lasers': 22,
+      'Excimer Lasers': 38,
+      'Industrial Gas Lasers (CO2 etc.)': 40,
+    },
+    'Semiconductor Lasers': {
+      'Semiconductor Lasers': 100,
+    },
+    'Other Laser Types': {
+      'Other Laser Types': 100,
+    },
   },
-  "By Organ Type": {
-    "Liver": 0.35,
-    "Heart": 0.22,
-    "Lung": 0.18,
-    "Kidney": 0.15,
-    "Others (Pancreas, Small bowel / Intestine, Composite Tissues / Limb Perfusion (emerging use cases))": 0.10
+  'By Organ Type': {
+    'By Mobility / Deployment Model': {
+      'Fixed / Stationary': 55,
+      Mobile: 45,
+    },
+    'By Component': {
+      'Raw & Active Materials': {
+        'YAG Crystals (Pure, Nd, Yb, Tm, Er)': 28,
+        'Specialty Laser Glasses': 18,
+        'Fiber Gain Media': 32,
+        'Other Laser Crystals': 22,
+      },
+      'Optical Materials & Components': {
+        'Sapphire Crystals': 28,
+        'Infrared Windows & Optical Substrates': 42,
+        'Large-Aperture Optics': 30,
+      },
+      'Pump Sources': {
+        'Laser Diodes & Diode Arrays': 58,
+        'Pump Modules': 42,
+      },
+      'Beam Control & Delivery Subsystems': {
+        'Beam Control & Delivery Subsystems': 100,
+      },
+      'Thermal Management Subsystems': {
+        'Thermal Management Subsystems': 100,
+      },
+      'Others (Power & Electronics Subsystems, etc.)': {
+        'Others (Power & Electronics Subsystems, etc.)': 100,
+      },
+    },
   },
-  "Application / Use Case": {
-    "Organ Preservation": 0.30,
-    "Viability Assessment": 0.25,
-    "Physiologic Transport": 0.20,
-    "Reconditioning Marginal Organs": 0.15,
-    "Others (Research Use / Protocol development)": 0.10
+  'Application / Use Case': {
+    'Defense & Security': {
+      'Counter-UAS': 22,
+      'Counter-RAM': 18,
+      'Laser Guidance Systems': 20,
+      'Defensive Countermeasures & DIRCM': 24,
+      'Other Defense & Security Applications': 16,
+    },
+    'Industrial Manufacturing': {
+      Cutting: 18,
+      Welding: 20,
+      Drilling: 10,
+      'Surface Treatment & Hardening': 12,
+      'Laser Cladding / DED': 10,
+      'Marking & Engraving': 10,
+      'Microprocessing & Precision Machining': 12,
+      'Quality Control & Inspection': 8,
+    },
+    Medical: {
+      'Surgical Lasers': 32,
+      'Dental Surgery Lasers': 14,
+      'Aesthetic Treatment Lasers': 28,
+      'Diagnostic Imaging': 26,
+    },
+    'Sensing & Navigation': {
+      'LiDAR & 3D Scanning': 38,
+      'Doppler Vibrometry': 12,
+      'Ring Laser Gyroscopes': 18,
+      'Laser Altimeters': 14,
+      'Other Sensing & Navigations': 18,
+    },
+    'Scientific & Research': {
+      'Scientific & Research': 100,
+    },
+    'Others (Telecom, FSO, etc.)': {
+      'Others (Telecom, FSO, etc.)': 100,
+    },
   },
-  "By End User": {
-    "Hospitals & Clinics": 0.40,
-    "Specialty Clinic/Centers": 0.25,
-    "Transplant Centers": 0.25,
-    "Others (Research Institutes/Centers, Organ Procurement Organizations, etc.)": 0.10
-  }
+  'By End User': {
+    'Industrial Manufacturing': {
+      'Automotive & EV': 35,
+      'Heavy Equipment & Metal Fabrication': 30,
+      'Electronics & Semiconductor Manufacturing': 35,
+    },
+    Medical: {
+      'Hospitals & Surgical Centers': 42,
+      'Specialty Clinics': 26,
+      'Medical Device Manufacturers': 32,
+    },
+    'Defense & Government': {
+      'Armed Forces': 40,
+      'Homeland Security & Border Defense': 18,
+      'Defense Labs & R&D': 12,
+      'Defense Contractors & Integrators': 30,
+    },
+    Aerospace: {
+      'Commercial Aircraft': 42,
+      'Space Launch & Satellite': 38,
+      'Propulsion & Testing': 20,
+    },
+    Energy: {
+      'Nuclear Fusion Programs': 22,
+      'Oil & Gas Inspection & Processing': 78,
+    },
+    'Research Institutions': {
+      'Research Institutions': 100,
+    },
+    'Others (Telecom & Photonics, etc.)': {
+      'Others (Telecom & Photonics, etc.)': 100,
+    },
+  },
 };
 
-// Regional base values (USD Million) for 2021 - total market per region
-// Global Normothermic Machine Perfusion market ~$300M in 2021, growing ~12% CAGR
 const regionBaseValues = {
-  "North America": 120,
-  "Europe": 90,
-  "Asia Pacific": 50,
-  "Latin America": 20,
-  "Middle East & Africa": 15
+  'North America': 118,
+  Europe: 95,
+  'Asia Pacific': 62,
+  'Latin America': 22,
+  'Middle East': 14,
+  Africa: 12,
 };
 
-// Country share within region (must sum to ~1.0)
 const countryShares = {
-  "North America": { "U.S.": 0.82, "Canada": 0.18 },
-  "Europe": { "U.K.": 0.18, "Germany": 0.22, "Italy": 0.12, "France": 0.16, "Spain": 0.10, "Russia": 0.08, "Rest of Europe": 0.14 },
-  "Asia Pacific": { "China": 0.28, "India": 0.12, "Japan": 0.25, "South Korea": 0.12, "ASEAN": 0.10, "Australia": 0.07, "Rest of Asia Pacific": 0.06 },
-  "Latin America": { "Brazil": 0.45, "Argentina": 0.15, "Mexico": 0.25, "Rest of Latin America": 0.15 },
-  "Middle East & Africa": { "GCC": 0.45, "South Africa": 0.25, "Rest of Middle East & Africa": 0.30 }
+  'North America': { 'U.S.': 0.82, Canada: 0.18 },
+  Europe: {
+    'U.K.': 0.18,
+    Germany: 0.22,
+    Italy: 0.12,
+    France: 0.16,
+    Spain: 0.1,
+    Russia: 0.08,
+    'Rest of Europe': 0.14,
+  },
+  'Asia Pacific': {
+    China: 0.28,
+    India: 0.12,
+    Japan: 0.25,
+    'South Korea': 0.12,
+    ASEAN: 0.1,
+    Australia: 0.07,
+    'Rest of Asia Pacific': 0.06,
+  },
+  'Latin America': {
+    Brazil: 0.45,
+    Argentina: 0.15,
+    Mexico: 0.25,
+    'Rest of Latin America': 0.15,
+  },
+  'Middle East': { GCC: 0.62, 'Rest of Middle East': 0.38 },
+  Africa: { 'South Africa': 0.35, 'Rest of Africa': 0.65 },
 };
 
-// Growth rates (CAGR) per region - slightly different for variety
 const regionGrowthRates = {
-  "North America": 0.115,
-  "Europe": 0.108,
-  "Asia Pacific": 0.145,
-  "Latin America": 0.125,
-  "Middle East & Africa": 0.118
+  'North America': 0.11,
+  Europe: 0.105,
+  'Asia Pacific': 0.14,
+  'Latin America': 0.12,
+  'Middle East': 0.115,
+  Africa: 0.108,
 };
 
-// Segment-specific growth multipliers (relative to regional base CAGR)
-const segmentGrowthMultipliers = {
-  "By Type": {
-    "Sub-Normothermic Perfusion (20–34°C)": 0.95,
-    "Warm or Normothermic Perfusion (35–37°C)": 1.07
-  },
-  "By Organ Type": {
-    "Liver": 1.08,
-    "Heart": 1.05,
-    "Lung": 1.12,
-    "Kidney": 0.95,
-    "Others (Pancreas, Small bowel / Intestine, Composite Tissues / Limb Perfusion (emerging use cases))": 1.20
-  },
-  "Application / Use Case": {
-    "Organ Preservation": 0.92,
-    "Viability Assessment": 1.15,
-    "Physiologic Transport": 1.05,
-    "Reconditioning Marginal Organs": 1.18,
-    "Others (Research Use / Protocol development)": 1.10
-  },
-  "By End User": {
-    "Hospitals & Clinics": 0.98,
-    "Specialty Clinic/Centers": 1.10,
-    "Transplant Centers": 1.08,
-    "Others (Research Institutes/Centers, Organ Procurement Organizations, etc.)": 1.05
-  }
-};
-
-// Volume multiplier: units per USD Million (rough: ~500 units per $1M for perfusion devices)
-const volumePerMillionUSD = 480;
-
-// Seeded pseudo-random for reproducibility
 let seed = 42;
 function seededRandom() {
   seed = (seed * 16807 + 0) % 2147483647;
@@ -119,85 +214,239 @@ function roundToInt(val) {
   return Math.round(val);
 }
 
-function generateTimeSeries(baseValue, growthRate, roundFn) {
+function seriesFromGrowth(base2021, growthRate, roundFn, mult = 1) {
   const series = {};
   for (let i = 0; i < years.length; i++) {
-    const year = years[i];
-    const rawValue = baseValue * Math.pow(1 + growthRate, i);
-    series[year] = roundFn(addNoise(rawValue));
+    const yr = years[i];
+    series[yr] = roundFn(addNoise(base2021 * Math.pow(1 + growthRate, i) * mult));
   }
   return series;
 }
 
-function generateData(isVolume) {
-  const data = {};
-  const roundFn = isVolume ? roundToInt : roundTo1;
-  const multiplier = isVolume ? volumePerMillionUSD : 1;
+/** Sum two year-series objects */
+function addSeries(a, b) {
+  const o = {};
+  years.forEach((y) => {
+    o[y] = (a[y] || 0) + (b[y] || 0);
+  });
+  return o;
+}
 
-  // Generate data for each region and country
+function extractYears(subtree) {
+  const nk = Object.keys(subtree).find((kk) => /^\d{4}$/.test(kk));
+  if (nk) {
+    const s = {};
+    years.forEach((y) => {
+      s[y] = subtree[y] || 0;
+    });
+    return s;
+  }
+  let agg = {};
+  Object.keys(subtree).forEach((k) => {
+    if (/^\d{4}$/.test(k)) return;
+    const c = subtree[k];
+    if (c && typeof c === 'object' && typeof c[years[0]] === 'number') {
+      agg = addSeries(agg, c);
+    } else if (c && typeof c === 'object') {
+      agg = addSeries(agg, extractYears(c));
+    }
+  });
+  return agg;
+}
+
+/** Nested template → time-series tree + rolled-up year totals at each branch node */
+function templateToNestedSeries(template, base2021, growthRate, roundFn) {
+  function walk(branch, allocate, g) {
+    if (branch === null || typeof branch !== 'object' || Array.isArray(branch)) {
+      throw new Error('Invalid branch');
+    }
+    const ks = Object.keys(branch);
+    if (ks.length === 0) return {};
+
+    const allLeaves = ks.every((k) => typeof branch[k] === 'number');
+    if (allLeaves) {
+      const sum = ks.reduce((a, k) => a + branch[k], 0);
+      const obj = {};
+      ks.forEach((k) => {
+        const frac = branch[k] / sum;
+        const gi = g * (0.92 + seededRandom() * 0.14);
+        obj[k] = seriesFromGrowth(allocate * frac, gi, roundFn, 1);
+      });
+      return obj;
+    }
+
+    const fracEach = 1 / ks.length;
+    const obj = {};
+    ks.forEach((k) => {
+      const sub = branch[k];
+      const allocateHere = allocate * fracEach;
+      const gi = g * (0.95 + seededRandom() * 0.1);
+      if (typeof sub === 'number') {
+        throw new Error('Invalid template: number beside object');
+      }
+      obj[k] = walk(sub, allocateHere, gi);
+      rollUpIntoParent(obj, k);
+    });
+    return obj;
+  }
+
+  function rollUpIntoParent(parentObj, childKey) {
+    const subtree = parentObj[childKey];
+    if (typeof subtree[years[0]] === 'number') return;
+
+    let total = {};
+    years.forEach((y) => {
+      total[y] = 0;
+    });
+
+    Object.keys(subtree).forEach((ck) => {
+      const cell = subtree[ck];
+      if (cell && typeof cell[years[0]] === 'number') {
+        total = addSeries(total, cell);
+      } else if (cell && typeof cell === 'object') {
+        rollUpIntoParent(subtree, ck);
+        total = addSeries(total, extractYears(cell));
+      }
+    });
+
+    Object.assign(subtree, total);
+  }
+
+  const out = walk(template, base2021, growthRate);
+  Object.keys(out).forEach((k) => rollUpIntoParent(out, k));
+  return out;
+}
+
+/** Global By Region shares (sum 1) across macro regions — matches REGION_ROLLUPS */
+const GLOBAL_REGION_WEIGHTS = {
+  'North America': 28,
+  Europe: 24,
+  'Asia Pacific': 22,
+  'Latin America': 10,
+  'Middle East': 9,
+  Africa: 7,
+};
+
+function buildGlobalRegionSegment(totalBase2021, growthRate, roundFn) {
+  const sum = REGION_ROLLUPS.reduce((a, r) => a + GLOBAL_REGION_WEIGHTS[r], 0);
+  const out = {};
+  REGION_ROLLUPS.forEach((r) => {
+    const frac = GLOBAL_REGION_WEIGHTS[r] / sum;
+    const g = growthRate * (0.95 + seededRandom() * 0.06);
+    out[r] = seriesFromGrowth(totalBase2021 * frac, g, roundFn, 1);
+  });
+  return out;
+}
+
+function emptySkeleton(branch) {
+  if (branch === null || typeof branch !== 'object') return {};
+  if (typeof branch === 'number') return {};
+  const o = {};
+  Object.keys(branch).forEach((k) => {
+    const sub = branch[k];
+    o[k] = typeof sub === 'number' ? {} : emptySkeleton(sub);
+  });
+  return o;
+}
+
+function generateData(isVolume) {
+  const roundFn = isVolume ? roundToInt : roundTo1;
+  const mult = isVolume ? 620 : 1;
+
+  const globalMarketBase = REGION_ROLLUPS.reduce((acc, rr) => acc + regionBaseValues[rr], 0) * mult;
+  const globalGrowth =
+    REGION_ROLLUPS.reduce((acc, rr) => acc + regionGrowthRates[rr], 0) / REGION_ROLLUPS.length;
+
+  const data = {};
+
+  seed = isVolume ? 9001 : 42;
+
+  /** World-level cut (same scale as sum of regional markets) */
+  data.Global = { 'By Country': {} };
+  Object.keys(segmentTemplates).forEach((stype) => {
+    data.Global[stype] = templateToNestedSeries(
+      segmentTemplates[stype],
+      globalMarketBase / 3.85,
+      globalGrowth,
+      roundFn
+    );
+  });
+  data.Global['By Region'] = buildGlobalRegionSegment(globalMarketBase, globalGrowth, roundFn);
+
   for (const [regionName, countries] of Object.entries(regions)) {
-    const regionBase = regionBaseValues[regionName] * multiplier;
+    seed = regionName.charCodeAt(0) + (isVolume ? 101 : 0);
+    const regionBase = regionBaseValues[regionName] * mult;
     const regionGrowth = regionGrowthRates[regionName];
 
-    // Region-level data
     data[regionName] = {};
-    for (const [segType, segments] of Object.entries(segmentTypes)) {
-      data[regionName][segType] = {};
-      for (const [segName, share] of Object.entries(segments)) {
-        const segGrowth = regionGrowth * segmentGrowthMultipliers[segType][segName];
-        const segBase = regionBase * share;
-        data[regionName][segType][segName] = generateTimeSeries(segBase, segGrowth, roundFn);
-      }
-    }
 
-    // Add "By Country" for each region
-    data[regionName]["By Country"] = {};
-    for (const country of countries) {
-      const cShare = countryShares[regionName][country];
-      // Use a slight variation of region growth per country
-      const countryGrowthVariation = 1 + (seededRandom() - 0.5) * 0.06;
-      const countryBase = regionBase * cShare;
-      const countryGrowth = regionGrowth * countryGrowthVariation;
-      data[regionName]["By Country"][country] = generateTimeSeries(countryBase, countryGrowth, roundFn);
-    }
+    Object.keys(segmentTemplates).forEach((stype) => {
+      data[regionName][stype] = templateToNestedSeries(
+        segmentTemplates[stype],
+        regionBase / 3.8,
+        regionGrowth,
+        roundFn
+      );
+    });
 
-    // Country-level data
-    for (const country of countries) {
-      const cShare = countryShares[regionName][country];
-      const countryBase = regionBase * cShare;
-      const countryGrowthVariation = 1 + (seededRandom() - 0.5) * 0.04;
-      const countryGrowth = regionGrowth * countryGrowthVariation;
+    data[regionName]['By Country'] = {};
+    countries.forEach((country) => {
+      const cs = countryShares[regionName][country];
+      const cGrowth = regionGrowth * (1 + (seededRandom() - 0.5) * 0.05);
+      const cbase = regionBase * cs;
+
+      seed = country.charCodeAt(0) * 31 + regionName.charCodeAt(2) + (isVolume ? 200 : 0);
+      data[regionName]['By Country'][country] = seriesFromGrowth(cbase, cGrowth, roundFn, 1);
+    });
+
+    countries.forEach((country) => {
+      const cs = countryShares[regionName][country];
+      const countryBase = regionBase * cs;
+      const countryGrowth = regionGrowth * (1 + (seededRandom() - 0.5) * 0.06);
 
       data[country] = {};
-      for (const [segType, segments] of Object.entries(segmentTypes)) {
-        data[country][segType] = {};
-        for (const [segName, share] of Object.entries(segments)) {
-          const segGrowth = countryGrowth * segmentGrowthMultipliers[segType][segName];
-          const segBase = countryBase * share;
-          // Add slight country-specific variation to segment share
-          const shareVariation = 1 + (seededRandom() - 0.5) * 0.1;
-          data[country][segType][segName] = generateTimeSeries(segBase * shareVariation, segGrowth, roundFn);
-        }
-      }
-    }
+      seed = country.charCodeAt(0) * 11 + country.length + (isVolume ? 303 : 0);
+
+      Object.keys(segmentTemplates).forEach((stype) => {
+        data[country][stype] = templateToNestedSeries(
+          segmentTemplates[stype],
+          countryBase / 3.9,
+          countryGrowth,
+          roundFn
+        );
+      });
+
+      data[country]['By Country'] = {};
+      data[country]['By Country'][country] = seriesFromGrowth(countryBase, countryGrowth, roundFn, 1);
+    });
   }
 
   return data;
 }
 
-// Generate both datasets
+function buildSegmentationAnalysis() {
+  const g = {};
+
+  Object.keys(segmentTemplates).forEach((stype) => {
+    g[stype] = emptySkeleton(segmentTemplates[stype]);
+  });
+
+  g['By Region'] = {};
+  REGION_ROLLUPS.forEach((r) => {
+    g['By Region'][r] = {};
+  });
+
+  return { Global: g };
+}
+
 seed = 42;
 const valueData = generateData(false);
 seed = 7777;
 const volumeData = generateData(true);
 
-// Write files
 const outDir = path.join(__dirname, 'public', 'data');
 fs.writeFileSync(path.join(outDir, 'value.json'), JSON.stringify(valueData, null, 2));
 fs.writeFileSync(path.join(outDir, 'volume.json'), JSON.stringify(volumeData, null, 2));
+fs.writeFileSync(path.join(outDir, 'segmentation_analysis.json'), JSON.stringify(buildSegmentationAnalysis(), null, 2));
 
-console.log('Generated value.json and volume.json successfully');
-console.log('Value geographies:', Object.keys(valueData).length);
-console.log('Volume geographies:', Object.keys(volumeData).length);
-console.log('Segment types:', Object.keys(valueData['North America']));
-console.log('Sample - North America, By Type:', JSON.stringify(valueData['North America']['By Type'], null, 2));
+console.log('Generated value.json, volume.json, segmentation_analysis.json');
